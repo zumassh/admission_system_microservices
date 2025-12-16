@@ -1,0 +1,96 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-db-init-script
+  namespace: slobodyanyuk-admission-system
+data:
+  init-root.sql: |
+    CREATE USER root WITH SUPERUSER PASSWORD 'root_pass123';
+    GRANT ALL PRIVILEGES ON DATABASE auth_db TO root;
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-db-pvc
+  namespace: slobodyanyuk-admission-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service-db
+  namespace: slobodyanyuk-admission-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: auth-service-db
+  template:
+    metadata:
+      labels:
+        app: auth-service-db
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:15-alpine
+        env:
+
+        - name: POSTGRES_PASSWORD
+          value: "postgres_pass123"
+        - name: POSTGRES_DB
+          value: "auth_db"
+        ports:
+        - containerPort: 5432
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/postgresql/data
+        - name: init-scripts
+          mountPath: /docker-entrypoint-initdb.d
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - PGPASSWORD=root_pass123 pg_isready -U root -d auth_db
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - -c
+            - PGPASSWORD=root_pass123 pg_isready -U root -d auth_db
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: auth-db-pvc
+      - name: init-scripts
+        configMap:
+          name: auth-db-init-script
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service-db
+  namespace: slobodyanyuk-admission-system
+spec:
+  selector:
+    app: auth-service-db
+  ports:
+  - port: 5432
+    targetPort: 5432
+  type: ClusterIP

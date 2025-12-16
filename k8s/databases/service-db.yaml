@@ -1,0 +1,101 @@
+# Secret для учетных данных БД
+apiVersion: v1
+kind: Secret
+metadata:
+  name: service-db-secret
+  namespace: slobodyanyuk-admission-system
+type: Opaque
+data:
+  username: c2VydmljZV91c2Vy  # service_user в base64
+  password: c2VydmljZV9wYXNzMTIz  # service_pass123 в base64
+---
+# Persistent Volume Claim
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: service-db-pvc
+  namespace: slobodyanyuk-admission-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Deployment для PostgreSQL
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: service-management-db
+  namespace: slobodyanyuk-admission-system
+  labels:
+    app: service-management-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: service-management-db
+  template:
+    metadata:
+      labels:
+        app: service-management-db
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9187"
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:15-alpine
+        env:
+        - name: POSTGRES_DB
+          value: "service_db"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: service-db-secret
+              key: username
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: service-db-secret
+              key: password
+        ports:
+        - containerPort: 5432
+        volumeMounts:
+        - name: service-db-storage
+          mountPath: /var/lib/postgresql/data
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          exec:
+            command: ["pg_isready", "-U", "$(POSTGRES_USER)"]
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command: ["pg_isready", "-U", "$(POSTGRES_USER)"]
+          initialDelaySeconds: 5
+          periodSeconds: 5
+      volumes:
+      - name: service-db-storage
+        persistentVolumeClaim:
+          claimName: service-db-pvc
+---
+# Service для доступа к БД
+apiVersion: v1
+kind: Service
+metadata:
+  name: service-management-db
+  namespace: slobodyanyuk-admission-system
+spec:
+  selector:
+    app: service-management-db
+  ports:
+  - port: 5432
+    targetPort: 5432
+  type: ClusterIP

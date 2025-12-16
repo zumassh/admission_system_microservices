@@ -1,0 +1,108 @@
+# Secret для учетных данных БД enrollment-service
+apiVersion: v1
+kind: Secret
+metadata:
+  name: enrollment-db-secret
+  namespace: slobodyanyuk-admission-system
+type: Opaque
+data:
+  username: ZW5yb2xsbWVudF91c2Vy  # enrollment_user в base64
+  password: ZW5yb2xsbWVudF9wYXNzMTIz  # enrollment_pass123 в base64
+---
+# Persistent Volume Claim
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: enrollment-db-pvc
+  namespace: slobodyanyuk-admission-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Deployment для PostgreSQL enrollment-service
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: enrollment-service-db
+  namespace: slobodyanyuk-admission-system
+  labels:
+    app: enrollment-service-db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: enrollment-service-db
+  template:
+    metadata:
+      labels:
+        app: enrollment-service-db
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9187"
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:15-alpine
+        env:
+        - name: POSTGRES_DB
+          value: "enrollment_db"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: enrollment-db-secret
+              key: username
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: enrollment-db-secret
+              key: password
+        - name: POSTGRES_INITDB_ARGS
+          value: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+        ports:
+        - containerPort: 5432
+        volumeMounts:
+        - name: enrollment-db-storage
+          mountPath: /var/lib/postgresql/data
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          exec:
+            command: ["pg_isready", "-U", "$(POSTGRES_USER)"]
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command: ["pg_isready", "-U", "$(POSTGRES_USER)"]
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        startupProbe:
+          exec:
+            command: ["pg_isready", "-U", "$(POSTGRES_USER)"]
+          failureThreshold: 30
+          periodSeconds: 10
+      volumes:
+      - name: enrollment-db-storage
+        persistentVolumeClaim:
+          claimName: enrollment-db-pvc
+---
+# Service для доступа к БД enrollment-service
+apiVersion: v1
+kind: Service
+metadata:
+  name: enrollment-service-db
+  namespace: slobodyanyuk-admission-system
+spec:
+  selector:
+    app: enrollment-service-db
+  ports:
+  - port: 5432
+    targetPort: 5432
+  type: ClusterIP
